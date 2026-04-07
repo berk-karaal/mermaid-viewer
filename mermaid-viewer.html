@@ -1,0 +1,943 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mermaid Viewer</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Syne:wght@400;600;700&display=swap');
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg:       #0e0f11;
+    --surface:  #16181c;
+    --border:   #2a2d34;
+    --accent:   #4fffb0;
+    --accent2:  #7b6cff;
+    --muted:    #4a505c;
+    --text:     #d4d8e0;
+    --text-dim: #6b7280;
+    --danger:   #ff5f5f;
+  }
+
+  html, body { height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: 'Syne', sans-serif; }
+
+  /* ── Layout ── */
+  #app { display: grid; grid-template-rows: 48px 1fr; height: 100vh; }
+
+  /* ── Topbar ── */
+  #topbar {
+    display: flex; align-items: center; gap: 12px;
+    padding: 0 16px; border-bottom: 1px solid var(--border);
+    background: var(--surface);
+  }
+  #topbar .logo { font-size: 13px; font-weight: 700; letter-spacing: .08em; color: var(--accent); text-transform: uppercase; margin-right: 8px; }
+  #topbar .divider { width: 1px; height: 20px; background: var(--border); margin: 0 4px; }
+
+  .btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 5px 12px; border-radius: 5px; border: 1px solid var(--border);
+    background: transparent; color: var(--text); font-family: 'Syne', sans-serif;
+    font-size: 12px; font-weight: 600; cursor: pointer; transition: all .15s;
+    text-transform: uppercase; letter-spacing: .05em;
+  }
+  .btn:hover { border-color: var(--accent); color: var(--accent); }
+  .btn.primary { background: var(--accent); color: #0e0f11; border-color: var(--accent); }
+  .btn.primary:hover { background: #3de89d; }
+  .btn svg { width: 13px; height: 13px; }
+
+  #spacer { flex: 1; }
+  #status { font-size: 11px; font-family: 'JetBrains Mono', monospace; color: var(--text-dim); }
+  #status.error { color: var(--danger); }
+  #status.ok { color: var(--accent); }
+
+  /* ── Panels ── */
+  #panels { display: grid; grid-template-columns: 380px 1fr; height: 100%; overflow: hidden; }
+  #panels.fullscreen { grid-template-columns: 0px 1fr; }
+  #panels.fullscreen #editor-panel { overflow: hidden; visibility: hidden; }
+
+  /* ── Editor Panel ── */
+  #editor-panel {
+    display: flex; flex-direction: column; border-right: 1px solid var(--border);
+    background: var(--surface); overflow: hidden;
+  }
+  #editor-header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 8px 12px; border-bottom: 1px solid var(--border);
+    font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--muted);
+  }
+  #editor {
+    flex: 1; resize: none; border: none; outline: none;
+    background: var(--surface); color: var(--text);
+    font-family: 'JetBrains Mono', monospace; font-size: 12.5px; line-height: 1.7;
+    padding: 14px; overflow-y: auto; tab-size: 2;
+  }
+  #editor::placeholder { color: var(--muted); }
+
+  /* ── Canvas Panel ── */
+  #canvas-panel {
+    position: relative; overflow: hidden; background: var(--bg);
+    background-image: radial-gradient(circle, #2a2d34 1px, transparent 1px);
+    background-size: 28px 28px;
+  }
+  #canvas-panel::before {
+    content: ''; position: absolute; inset: 0; pointer-events: none;
+    background: radial-gradient(ellipse 80% 60% at 50% 50%, rgba(75,255,176,.04) 0%, transparent 70%);
+  }
+
+  #viewport { position: absolute; inset: 0; }
+  #diagram-wrap {
+    transform-origin: 0 0;
+    cursor: grab;
+    filter: drop-shadow(0 8px 40px rgba(0,0,0,.6));
+  }
+  #diagram-wrap:active { cursor: grabbing; }
+  #diagram-wrap svg { display: block; max-width: none !important; }
+
+  /* Mermaid theme overrides */
+  #diagram-wrap .label { font-family: 'JetBrains Mono', monospace !important; }
+
+  /* Edge hover & highlight */
+  .edge-hitarea {
+    fill: none !important; stroke: transparent !important; stroke-width: 20px !important;
+    opacity: 0 !important; pointer-events: stroke; cursor: pointer;
+  }
+  #diagram-wrap path.edge-hover {
+    stroke: var(--accent2) !important;
+    stroke-width: 2.5px !important;
+  }
+  #diagram-wrap path.edge-highlight {
+    stroke: var(--accent) !important;
+    stroke-width: 3px !important;
+    filter: drop-shadow(0 0 8px var(--accent));
+  }
+  #diagram-wrap path.edge-colored {
+    stroke-width: 3px !important;
+    filter: drop-shadow(0 0 6px currentColor);
+  }
+  #diagram-wrap .node { cursor: pointer; }
+  #diagram-wrap .node-highlight rect,
+  #diagram-wrap .node-highlight polygon,
+  #diagram-wrap .node-highlight circle,
+  #diagram-wrap .node-highlight ellipse,
+  #diagram-wrap .node-highlight path {
+    stroke: #fff !important;
+    stroke-width: 2.5px !important;
+    filter: drop-shadow(0 0 8px rgba(255,255,255,.4));
+  }
+
+  /* ── Canvas Controls ── */
+  #canvas-controls {
+    position: absolute; bottom: 18px; right: 18px;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .ctrl-btn {
+    width: 34px; height: 34px; border-radius: 7px; border: 1px solid var(--border);
+    background: rgba(22,24,28,.9); backdrop-filter: blur(8px);
+    color: var(--text); font-size: 16px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    transition: all .15s; font-family: 'JetBrains Mono', monospace;
+  }
+  .ctrl-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+  #zoom-level {
+    font-size: 10px; font-family: 'JetBrains Mono', monospace;
+    color: var(--text-dim); text-align: center; padding: 2px 0;
+  }
+
+  /* ── Empty state ── */
+  #empty {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 10px;
+    pointer-events: none; opacity: .35;
+  }
+  #empty svg { width: 48px; height: 48px; stroke: var(--muted); }
+  #empty p { font-size: 13px; color: var(--muted); letter-spacing: .05em; }
+
+  /* Scrollbar */
+  #editor::-webkit-scrollbar { width: 6px; }
+  #editor::-webkit-scrollbar-track { background: transparent; }
+  #editor::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+  /* Resize handle */
+  #resize-handle {
+    position: absolute; top: 0; right: -4px; width: 8px; height: 100%;
+    cursor: col-resize; z-index: 10;
+  }
+
+  /* ── Settings panel ── */
+  #settings-btn {
+    position: relative; width: 34px; height: 34px; border-radius: 7px;
+    border: 1px solid var(--border); background: transparent;
+    color: var(--text); cursor: pointer; display: flex;
+    align-items: center; justify-content: center; transition: all .15s;
+    margin-left: 8px;
+  }
+  #settings-btn:hover { border-color: var(--accent); color: var(--accent); }
+  #settings-btn svg { width: 16px; height: 16px; }
+
+  #settings-panel {
+    display: none; position: absolute; top: 48px; right: 16px;
+    width: 260px; background: var(--surface); border: 1px solid var(--border);
+    border-radius: 8px; padding: 16px; z-index: 100;
+    box-shadow: 0 8px 32px rgba(0,0,0,.5);
+  }
+  #settings-panel.open { display: block; }
+  #settings-panel h3 {
+    font-size: 11px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: .1em; color: var(--accent); margin-bottom: 14px;
+  }
+  .setting-row {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 8px 0; border-top: 1px solid var(--border);
+  }
+  .setting-row label {
+    font-size: 12px; font-family: 'JetBrains Mono', monospace; color: var(--text);
+  }
+  .setting-row .sublabel {
+    font-size: 10px; color: var(--text-dim); margin-top: 2px;
+  }
+
+  /* Toggle switch */
+  .toggle {
+    position: relative; width: 36px; height: 20px; flex-shrink: 0; margin-left: 12px;
+  }
+  .toggle input { opacity: 0; width: 0; height: 0; }
+  .toggle .slider {
+    position: absolute; inset: 0; background: var(--border); border-radius: 10px;
+    cursor: pointer; transition: background .2s;
+  }
+  .toggle .slider::before {
+    content: ''; position: absolute; left: 3px; top: 3px;
+    width: 14px; height: 14px; background: var(--text-dim); border-radius: 50%;
+    transition: transform .2s, background .2s;
+  }
+  .toggle input:checked + .slider { background: var(--accent); }
+  .toggle input:checked + .slider::before { transform: translateX(16px); background: #0e0f11; }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <!-- Topbar -->
+  <div id="topbar">
+    <span class="logo">⬡ Mermaid</span>
+    <div class="divider"></div>
+    <button class="btn primary" onclick="renderDiagram()">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="5,3 19,12 5,21"/></svg>
+      Render
+    </button>
+    <button class="btn" id="watch-btn" onclick="toggleWatch()">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14,2 14,8 20,8"/></svg>
+      Watch .mmd
+    </button>
+    <button class="btn" onclick="fitToScreen()">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3H5a2 2 0 00-2 2v3m18 0V5a2 2 0 00-2-2h-3m0 18h3a2 2 0 002-2v-3M3 16v3a2 2 0 002 2h3"/></svg>
+      Fit
+    </button>
+    <button class="btn" onclick="exportSVG()">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      SVG
+    </button>
+    <div class="divider"></div>
+    <button class="btn" id="toggle-editor-btn" onclick="toggleEditor()">Hide Editor</button>
+    <div id="spacer"></div>
+    <span id="status">Paste diagram → Render</span>
+    <button id="settings-btn" onclick="toggleSettings()" title="Settings">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12.22 2h-.44a2 2 0 00-2 2v.18a2 2 0 01-1 1.73l-.43.25a2 2 0 01-2 0l-.15-.08a2 2 0 00-2.73.73l-.22.38a2 2 0 00.73 2.73l.15.1a2 2 0 011 1.72v.51a2 2 0 01-1 1.74l-.15.09a2 2 0 00-.73 2.73l.22.38a2 2 0 002.73.73l.15-.08a2 2 0 012 0l.43.25a2 2 0 011 1.73V20a2 2 0 002 2h.44a2 2 0 002-2v-.18a2 2 0 011-1.73l.43-.25a2 2 0 012 0l.15.08a2 2 0 002.73-.73l.22-.39a2 2 0 00-.73-2.73l-.15-.08a2 2 0 01-1-1.74v-.5a2 2 0 011-1.74l.15-.09a2 2 0 00.73-2.73l-.22-.38a2 2 0 00-2.73-.73l-.15.08a2 2 0 01-2 0l-.43-.25a2 2 0 01-1-1.73V4a2 2 0 00-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+    </button>
+  </div>
+
+  <!-- Settings Panel -->
+  <div id="settings-panel">
+    <h3>Settings</h3>
+    <div class="setting-row">
+      <div>
+        <label>Auto-remove highlight</label>
+        <div class="sublabel">Clear edge highlight after 2s</div>
+      </div>
+      <label class="toggle">
+        <input type="checkbox" id="setting-auto-remove-highlight" checked>
+        <span class="slider"></span>
+      </label>
+    </div>
+  </div>
+
+  <!-- Panels -->
+  <div id="panels">
+
+    <!-- Editor -->
+    <div id="editor-panel" style="position:relative">
+      <div id="editor-header">
+        <span>Mermaid Source</span>
+        <span style="font-size:10px;color:var(--text-dim)">Ctrl+Enter to render</span>
+      </div>
+      <textarea id="editor" placeholder="graph TD
+  A[Start] --> B{Decision}
+  B -->|Yes| C[Do thing]
+  B -->|No| D[Skip]
+  C --> E[End]
+  D --> E"></textarea>
+      <div id="resize-handle"></div>
+    </div>
+
+    <!-- Canvas -->
+    <div id="canvas-panel" id="canvas">
+      <div id="viewport">
+        <div id="diagram-wrap"></div>
+      </div>
+      <div id="empty">
+        <svg viewBox="0 0 24 24" fill="none" stroke-width="1.5"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M8 12h8M12 8v8"/></svg>
+        <p>No diagram rendered yet</p>
+      </div>
+      <div id="canvas-controls">
+        <button class="ctrl-btn" onclick="zoom(0.15)" title="Zoom in">+</button>
+        <div id="zoom-level">100%</div>
+        <button class="ctrl-btn" onclick="zoom(-0.15)" title="Zoom out">−</button>
+        <button class="ctrl-btn" onclick="fitToScreen()" title="Fit to screen" style="font-size:12px">⊡</button>
+        <button class="ctrl-btn" onclick="resetView()" title="Reset (1:1)" style="font-size:11px">1:1</button>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script type="module">
+  import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+
+  mermaid.initialize({
+    startOnLoad: false,
+    theme: 'dark',
+    darkMode: true,
+    themeVariables: {
+      background: '#0e0f11',
+      mainBkg: '#1a1d24',
+      nodeBorder: '#2a2d34',
+      clusterBkg: '#16181c',
+      titleColor: '#d4d8e0',
+      edgeLabelBackground: '#16181c',
+      primaryColor: '#1e2130',
+      primaryBorderColor: '#4fffb0',
+      primaryTextColor: '#d4d8e0',
+      lineColor: '#4a505c',
+      secondaryColor: '#16181c',
+      tertiaryColor: '#1a1d24',
+      fontFamily: 'JetBrains Mono, monospace',
+      fontSize: '13px',
+    },
+    flowchart: { htmlLabels: true, curve: 'basis' },
+    sequence: { actorFontFamily: 'JetBrains Mono', messageFontFamily: 'JetBrains Mono' },
+  });
+
+  window.mermaidLib = mermaid;
+  window.dispatchEvent(new Event('mermaid-ready'));
+</script>
+
+<script>
+  // ── State ──────────────────────────────────────────────────────────────
+  let scale = 1, offsetX = 0, offsetY = 0;
+  let isDragging = false, startX = 0, startY = 0, startOX = 0, startOY = 0;
+  let mermaidReady = false;
+  let renderCounter = 0;
+  let hasContent = false;
+  let watchFileHandle = null;
+  let watchInterval = null;
+  let lastFileContent = null;
+
+  const wrap = document.getElementById('diagram-wrap');
+  const canvas = document.getElementById('canvas-panel');
+  const editor = document.getElementById('editor');
+  const statusEl = document.getElementById('status');
+  const emptyEl = document.getElementById('empty');
+  const zoomEl = document.getElementById('zoom-level');
+
+  window.addEventListener('mermaid-ready', () => { mermaidReady = true; });
+
+  // ── Render ─────────────────────────────────────────────────────────────
+  async function waitMermaid() {
+    return new Promise(res => {
+      if (mermaidReady) { res(); return; }
+      window.addEventListener('mermaid-ready', res, { once: true });
+    });
+  }
+
+  window.renderDiagram = async function() {
+    const src = editor.value.trim();
+    if (!src) { setStatus('No diagram source', 'error'); return; }
+    setStatus('Rendering…', '');
+    try {
+      await waitMermaid();
+      const id = 'mermaid-' + (++renderCounter);
+      const { svg } = await window.mermaidLib.render(id, src);
+      wrap.innerHTML = svg;
+      hasContent = true;
+      emptyEl.style.display = 'none';
+      addEdgeHitAreas();
+      setStatus('OK — ' + new Date().toLocaleTimeString(), 'ok');
+      setTimeout(fitToScreen, 60);
+    } catch(e) {
+      setStatus(e.message?.split('\n')[0] || 'Parse error', 'error');
+    }
+  };
+
+  function setStatus(msg, cls) {
+    statusEl.textContent = msg;
+    statusEl.className = cls || '';
+  }
+
+  // ── Keyboard shortcut ─────────────────────────────────────────────────
+  editor.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      e.preventDefault();
+      renderDiagram();
+    }
+  });
+
+  // ── Zoom & Pan ────────────────────────────────────────────────────────
+  function applyTransform() {
+    wrap.style.transform = `translate(${offsetX}px, ${offsetY}px) scale(${scale})`;
+    zoomEl.textContent = Math.round(scale * 100) + '%';
+  }
+
+  window.zoom = function(delta, cx, cy) {
+    const rect = canvas.getBoundingClientRect();
+    cx = cx ?? rect.width / 2;
+    cy = cy ?? rect.height / 2;
+    const prevScale = scale;
+    scale = Math.min(Math.max(scale + delta * scale, 0.05), 20);
+    const factor = scale / prevScale;
+    offsetX = cx + (offsetX - cx) * factor;
+    offsetY = cy + (offsetY - cy) * factor;
+    applyTransform();
+  };
+
+  window.fitToScreen = function() {
+    if (!hasContent) return;
+    const rect = wrap.getBoundingClientRect();
+    const svgEl = wrap.querySelector('svg');
+    if (!svgEl) return;
+    wrap.style.transform = 'none';
+    const sw = svgEl.clientWidth || svgEl.viewBox?.baseVal?.width || 800;
+    const sh = svgEl.clientHeight || svgEl.viewBox?.baseVal?.height || 600;
+    const cr = canvas.getBoundingClientRect();
+    const pad = 48;
+    scale = Math.min((cr.width - pad*2) / sw, (cr.height - pad*2) / sh, 1);
+    offsetX = (cr.width  - sw * scale) / 2;
+    offsetY = (cr.height - sh * scale) / 2;
+    applyTransform();
+  };
+
+  window.resetView = function() {
+    if (!hasContent) return;
+    const cr = canvas.getBoundingClientRect();
+    const svgEl = wrap.querySelector('svg');
+    if (!svgEl) return;
+    const sw = svgEl.clientWidth || 800;
+    const sh = svgEl.clientHeight || 600;
+    scale = 1;
+    offsetX = (cr.width  - sw) / 2;
+    offsetY = (cr.height - sh) / 2;
+    applyTransform();
+  };
+
+  // Mouse wheel zoom (centered on cursor)
+  canvas.addEventListener('wheel', e => {
+    e.preventDefault();
+    const rect = canvas.getBoundingClientRect();
+    const cx = e.clientX - rect.left;
+    const cy = e.clientY - rect.top;
+    const delta = e.deltaY < 0 ? 0.04 : -0.04;
+    zoom(delta, cx, cy);
+  }, { passive: false });
+
+  // Trackpad pinch zoom
+  canvas.addEventListener('gesturestart', e => e.preventDefault(), { passive: false });
+  canvas.addEventListener('gesturechange', e => {
+    e.preventDefault();
+    const rect = canvas.getBoundingClientRect();
+    const cx = rect.width / 2;
+    const cy = rect.height / 2;
+    const newScale = Math.min(Math.max(e.scale * scale, 0.05), 20);
+    const factor = newScale / scale;
+    offsetX = cx + (offsetX - cx) * factor;
+    offsetY = cy + (offsetY - cy) * factor;
+    scale = newScale;
+    applyTransform();
+  }, { passive: false });
+
+  // Drag pan (skip when clicking on text so it remains selectable)
+  wrap.addEventListener('mousedown', e => {
+    if (e.button !== 0) return;
+    const tag = e.target.closest('text, tspan, foreignObject, [class*="label"]');
+    if (tag) return;
+    isDragging = true;
+    startX = e.clientX; startY = e.clientY;
+    startOX = offsetX; startOY = offsetY;
+    e.preventDefault();
+  });
+
+  document.addEventListener('mousemove', e => {
+    if (!isDragging) return;
+    offsetX = startOX + (e.clientX - startX);
+    offsetY = startOY + (e.clientY - startY);
+    applyTransform();
+  });
+
+  document.addEventListener('mouseup', () => { isDragging = false; });
+
+  // Touch pan
+  let lastTouch = null;
+  wrap.addEventListener('touchstart', e => {
+    if (e.touches.length === 1) lastTouch = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  }, { passive: true });
+  wrap.addEventListener('touchmove', e => {
+    if (e.touches.length === 1 && lastTouch) {
+      offsetX += e.touches[0].clientX - lastTouch.x;
+      offsetY += e.touches[0].clientY - lastTouch.y;
+      lastTouch = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+      applyTransform();
+    }
+  }, { passive: true });
+
+  // ── Resize handle ─────────────────────────────────────────────────────
+  const handle = document.getElementById('resize-handle');
+  const panels = document.getElementById('panels');
+  let resizing = false, rStartX = 0, rStartW = 0;
+
+  handle.addEventListener('mousedown', e => {
+    resizing = true;
+    rStartX = e.clientX;
+    rStartW = document.getElementById('editor-panel').offsetWidth;
+    document.body.style.cursor = 'col-resize';
+    e.preventDefault();
+  });
+  document.addEventListener('mousemove', e => {
+    if (!resizing) return;
+    const w = Math.max(200, Math.min(rStartW + e.clientX - rStartX, window.innerWidth - 300));
+    panels.style.gridTemplateColumns = `${w}px 1fr`;
+  });
+  document.addEventListener('mouseup', () => { resizing = false; document.body.style.cursor = ''; });
+
+  // ── Toggle editor ─────────────────────────────────────────────────────
+  window.toggleEditor = function() {
+    panels.classList.toggle('fullscreen');
+    panels.style.gridTemplateColumns = '';
+    document.getElementById('toggle-editor-btn').textContent =
+      panels.classList.contains('fullscreen') ? 'Show Editor' : 'Hide Editor';
+  };
+
+  // ── Export ────────────────────────────────────────────────────────────
+  function cleanSvgForExport() {
+    const svg = wrap.querySelector('svg');
+    if (!svg) return null;
+    const clone = svg.cloneNode(true);
+    // Remove hit area paths we injected
+    clone.querySelectorAll('.edge-hitarea').forEach(el => el.remove());
+    // Remove highlight/hover classes
+    clone.querySelectorAll('.edge-highlight, .edge-hover').forEach(el => {
+      el.classList.remove('edge-highlight', 'edge-hover');
+    });
+    // Serialize and fix HTML self-closing tags for valid XML
+    let svgStr = new XMLSerializer().serializeToString(clone);
+    svgStr = svgStr.replace(/<br\s*>/gi, '<br/>');
+    svgStr = svgStr.replace(/<hr\s*>/gi, '<hr/>');
+    svgStr = svgStr.replace(/<img([^>]*?)(?<!\/)>/gi, '<img$1/>');
+    return svgStr;
+  }
+
+  window.exportSVG = function() {
+    const svgStr = cleanSvgForExport();
+    if (!svgStr) { alert('Render a diagram first.'); return; }
+    const blob = new Blob([svgStr], { type: 'image/svg+xml' });
+    downloadBlob(blob, 'diagram.svg');
+  };
+
+
+  function downloadBlob(blob, name) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+
+  // ── IndexedDB for file handle persistence ─────────────────────────────
+  function openHandleDB() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open('mermaid-viewer', 1);
+      req.onupgradeneeded = () => req.result.createObjectStore('handles');
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async function saveHandle(handle) {
+    const db = await openHandleDB();
+    const tx = db.transaction('handles', 'readwrite');
+    tx.objectStore('handles').put(handle, 'watchFile');
+    return new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = rej; });
+  }
+
+  async function loadHandle() {
+    const db = await openHandleDB();
+    const tx = db.transaction('handles', 'readonly');
+    const req = tx.objectStore('handles').get('watchFile');
+    return new Promise((res, rej) => { req.onsuccess = () => res(req.result); req.onerror = rej; });
+  }
+
+  async function clearHandle() {
+    const db = await openHandleDB();
+    const tx = db.transaction('handles', 'readwrite');
+    tx.objectStore('handles').delete('watchFile');
+  }
+
+  function setWatchParam(name) {
+    const url = new URL(location);
+    if (name) url.searchParams.set('watch', name);
+    else url.searchParams.delete('watch');
+    history.replaceState(null, '', url);
+  }
+
+  // ── Watch .mmd file ───────────────────────────────────────────────────
+  function stopWatch() {
+    clearInterval(watchInterval);
+    watchInterval = null;
+    watchFileHandle = null;
+    lastFileContent = null;
+    document.getElementById('watch-btn').textContent = 'Watch .mmd';
+    document.getElementById('watch-btn').classList.remove('primary');
+    setWatchParam(null);
+    clearHandle();
+  }
+
+  function startWatch(handle) {
+    watchFileHandle = handle;
+    document.getElementById('watch-btn').innerHTML =
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg> Stop';
+    document.getElementById('watch-btn').classList.add('primary');
+    setStatus('Watching: ' + handle.name, 'ok');
+    setWatchParam(handle.name);
+    saveHandle(handle);
+
+    watchInterval = setInterval(async () => {
+      try {
+        const text = await readFileHandle(watchFileHandle);
+        if (text !== lastFileContent) {
+          lastFileContent = text;
+          editor.value = text;
+          renderDiagram();
+          setStatus('Updated: ' + handle.name + ' — ' + new Date().toLocaleTimeString(), 'ok');
+        }
+      } catch (e) {
+        stopWatch();
+        setStatus('Watch lost: ' + e.message, 'error');
+      }
+    }, 1000);
+  }
+
+  let pendingResumeHandle = null;
+
+  window.toggleWatch = async function() {
+    if (watchInterval) {
+      stopWatch();
+      setStatus('Watch stopped', '');
+      return;
+    }
+
+    // Resume from stored handle (user click provides required activation)
+    if (pendingResumeHandle) {
+      try {
+        const perm = await pendingResumeHandle.requestPermission({ mode: 'read' });
+        if (perm === 'granted') {
+          const text = await readFileHandle(pendingResumeHandle);
+          lastFileContent = text;
+          editor.value = text;
+          renderDiagram();
+          startWatch(pendingResumeHandle);
+          pendingResumeHandle = null;
+          return;
+        }
+      } catch (e) { /* fall through to file picker */ }
+      pendingResumeHandle = null;
+    }
+
+    if (!window.showOpenFilePicker) {
+      alert('File watching requires a Chromium-based browser (Chrome, Edge).');
+      return;
+    }
+
+    try {
+      const [handle] = await window.showOpenFilePicker({
+        types: [{ description: 'Mermaid files', accept: { 'text/plain': ['.mmd', '.mermaid'] } }],
+        multiple: false,
+      });
+
+      const text = await readFileHandle(handle);
+      lastFileContent = text;
+      editor.value = text;
+      renderDiagram();
+      startWatch(handle);
+    } catch (e) {
+      if (e.name !== 'AbortError') setStatus('Could not open file: ' + e.message, 'error');
+    }
+  };
+
+  async function readFileHandle(handle) {
+    const file = await handle.getFile();
+    return await file.text();
+  }
+
+  // ── Restore watch on page load ────────────────────────────────────────
+  (async function restoreWatch() {
+    const params = new URLSearchParams(location.search);
+    if (!params.has('watch')) return;
+
+    try {
+      const handle = await loadHandle();
+      if (!handle) { setWatchParam(null); return; }
+
+      pendingResumeHandle = handle;
+      const btn = document.getElementById('watch-btn');
+      btn.innerHTML =
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14,2 14,8 20,8"/></svg> Resume: ' + params.get('watch');
+      btn.classList.add('primary');
+      setStatus('Click "Resume" to continue watching ' + params.get('watch'), '');
+    } catch (e) {
+      setWatchParam(null);
+    }
+  })();
+
+  // ── Edge hit areas ────────────────────────────────────────────────────
+  function addEdgeHitAreas() {
+    const svgEl = wrap.querySelector('svg');
+    if (!svgEl) return;
+    // Find all edge paths in edgePath groups or flowchart-link paths
+    const edgePaths = svgEl.querySelectorAll('.edgePath path, .flowchart-link, [class*="edge"] path, .messageLine0, .messageLine1');
+    edgePaths.forEach(p => {
+      const d = p.getAttribute('d');
+      if (!d) return;
+      const hit = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      hit.setAttribute('d', d);
+      hit.setAttribute('class', 'edge-hitarea');
+      hit._realPath = p;
+      hit.addEventListener('mouseenter', () => p.classList.add('edge-hover'));
+      hit.addEventListener('mouseleave', () => p.classList.remove('edge-hover'));
+      p.parentNode.insertBefore(hit, p);
+    });
+  }
+
+  // ── Double-click: edge zoom + highlight, node connection map ─────────
+  // Input palette (cool): blues/purples
+  const inputColors = ['#60a5fa','#818cf8','#a78bfa','#38bdf8','#67e8f9','#c084fc'];
+  // Output palette (warm): oranges/yellows/pinks
+  const outputColors = ['#fb923c','#facc15','#f87171','#fbbf24','#fb7185','#fdba74'];
+
+  let activeHighlights = [];
+  let clonedMarkers = []; // { pathEl, origMarker, cloneId }
+  let highlightTimer = null;
+
+  function clearAllHighlights() {
+    activeHighlights.forEach(el => {
+      el.classList.remove('edge-highlight', 'edge-colored', 'node-highlight');
+      el.style.stroke = '';
+    });
+    // Restore original markers and remove clones
+    clonedMarkers.forEach(({ pathEl, origMarker, cloneId }) => {
+      if (origMarker) pathEl.setAttribute('marker-end', origMarker);
+      else pathEl.removeAttribute('marker-end');
+      const clone = wrap.querySelector('#' + CSS.escape(cloneId));
+      if (clone) clone.remove();
+    });
+    clonedMarkers = [];
+    activeHighlights = [];
+    if (highlightTimer) { clearTimeout(highlightTimer); highlightTimer = null; }
+  }
+
+  function scheduleAutoClear() {
+    const autoRemove = document.getElementById('setting-auto-remove-highlight').checked;
+    if (autoRemove) {
+      highlightTimer = setTimeout(clearAllHighlights, 3000);
+    }
+  }
+
+  function colorMarker(pathEl, color) {
+    const markerRef = pathEl.getAttribute('marker-end');
+    if (!markerRef) return;
+    const markerId = markerRef.match(/url\(#(.+?)\)/)?.[1];
+    if (!markerId) return;
+    const marker = wrap.querySelector('#' + CSS.escape(markerId));
+    if (!marker) return;
+    const svgEl = wrap.querySelector('svg');
+    const defs = svgEl.querySelector('defs') || svgEl.insertBefore(
+      document.createElementNS('http://www.w3.org/2000/svg', 'defs'), svgEl.firstChild
+    );
+    const clone = marker.cloneNode(true);
+    const cloneId = markerId + '-hl-' + (++renderCounter);
+    clone.setAttribute('id', cloneId);
+    clone.querySelectorAll('path').forEach(p => p.setAttribute('fill', color));
+    defs.appendChild(clone);
+    pathEl.setAttribute('marker-end', `url(#${cloneId})`);
+    clonedMarkers.push({ pathEl, origMarker: markerRef, cloneId });
+  }
+
+  function highlightEdge(pathEl) {
+    clearAllHighlights();
+    pathEl.classList.add('edge-highlight');
+    colorMarker(pathEl, '#4fffb0');
+    activeHighlights.push(pathEl);
+    scheduleAutoClear();
+  }
+
+  // Convert an SVG-space point to screen coordinates using the element's CTM
+  function svgPointToScreen(pathEl, svgPt) {
+    const ctm = pathEl.getScreenCTM();
+    if (!ctm) return null;
+    return { x: svgPt.x * ctm.a + ctm.e, y: svgPt.y * ctm.d + ctm.f };
+  }
+
+  // Check if a screen point is inside/near a screen rect
+  function pointNearRect(pt, rect, margin) {
+    return pt.x >= rect.left - margin && pt.x <= rect.right + margin &&
+           pt.y >= rect.top - margin && pt.y <= rect.bottom + margin;
+  }
+
+  function findConnectedEdges(nodeEl) {
+    const svgEl = wrap.querySelector('svg');
+    if (!svgEl) return { inputs: [], outputs: [] };
+
+    const nodeRect = nodeEl.getBoundingClientRect();
+    const margin = 20;
+    const inputs = [];
+    const outputs = [];
+
+    svgEl.querySelectorAll('.edgePath path, .flowchart-link').forEach(pathEl => {
+      if (pathEl.classList.contains('edge-hitarea')) return;
+      try {
+        const len = pathEl.getTotalLength();
+        const startPt = pathEl.getPointAtLength(0);
+        const endPt = pathEl.getPointAtLength(len);
+        const startScreen = svgPointToScreen(pathEl, startPt);
+        const endScreen = svgPointToScreen(pathEl, endPt);
+        if (!startScreen || !endScreen) return;
+
+        const startNear = pointNearRect(startScreen, nodeRect, margin);
+        const endNear = pointNearRect(endScreen, nodeRect, margin);
+
+        if (endNear && !startNear) inputs.push(pathEl);
+        else if (startNear && !endNear) outputs.push(pathEl);
+        else if (startNear && endNear) inputs.push(pathEl); // self-loop
+      } catch (e) { /* skip */ }
+    });
+
+    return { inputs, outputs };
+  }
+
+  function highlightNodeConnections(nodeEl) {
+    clearAllHighlights();
+    const { inputs, outputs } = findConnectedEdges(nodeEl);
+
+    nodeEl.classList.add('node-highlight');
+    activeHighlights.push(nodeEl);
+
+    inputs.forEach((p, i) => {
+      const color = inputColors[i % inputColors.length];
+      p.classList.add('edge-colored');
+      p.style.stroke = color;
+      colorMarker(p, color);
+      activeHighlights.push(p);
+    });
+
+    outputs.forEach((p, i) => {
+      const color = outputColors[i % outputColors.length];
+      p.classList.add('edge-colored');
+      p.style.stroke = color;
+      colorMarker(p, color);
+      activeHighlights.push(p);
+    });
+
+    scheduleAutoClear();
+  }
+
+  wrap.addEventListener('dblclick', e => {
+    // Check for node click first
+    const nodeEl = e.target.closest('.node');
+    if (nodeEl) {
+      e.preventDefault();
+      highlightNodeConnections(nodeEl);
+      return;
+    }
+
+    // Then check for edge click
+    const hitarea = e.target.closest('.edge-hitarea');
+    const realPath = hitarea?._realPath || e.target.closest('.edgePath path, .flowchart-link');
+    if (!realPath) return;
+    e.preventDefault();
+
+    // Zoom to fit edge
+    const pathRect = realPath.getBoundingClientRect();
+    if (pathRect.width < 1 && pathRect.height < 1) return;
+
+    const cr = canvas.getBoundingClientRect();
+    const diagX = (pathRect.left - cr.left - offsetX) / scale;
+    const diagY = (pathRect.top - cr.top - offsetY) / scale;
+    const diagW = pathRect.width / scale;
+    const diagH = pathRect.height / scale;
+
+    const margin = 100;
+    const pad = 60;
+    const newScale = Math.min(
+      (cr.width - pad * 2) / (diagW + margin * 2),
+      (cr.height - pad * 2) / (diagH + margin * 2),
+      3
+    );
+
+    scale = newScale;
+    offsetX = cr.width / 2 - (diagX + diagW / 2) * scale;
+    offsetY = cr.height / 2 - (diagY + diagH / 2) * scale;
+    applyTransform();
+
+    highlightEdge(realPath);
+  });
+
+  // ── Settings panel ────────────────────────────────────────────────────
+  const settingsPanel = document.getElementById('settings-panel');
+
+  window.toggleSettings = function() {
+    settingsPanel.classList.toggle('open');
+  };
+
+  document.addEventListener('click', e => {
+    if (settingsPanel.classList.contains('open') &&
+        !settingsPanel.contains(e.target) &&
+        !document.getElementById('settings-btn').contains(e.target)) {
+      settingsPanel.classList.remove('open');
+    }
+  });
+
+  // Save settings to localStorage
+  document.getElementById('setting-auto-remove-highlight').addEventListener('change', e => {
+    localStorage.setItem('mv-auto-remove-highlight', e.target.checked);
+  });
+
+  // Restore settings from localStorage
+  (function restoreSettings() {
+    const saved = localStorage.getItem('mv-auto-remove-highlight');
+    if (saved !== null) {
+      document.getElementById('setting-auto-remove-highlight').checked = saved === 'true';
+    }
+  })();
+
+  // ── Global keyboard shortcuts ─────────────────────────────────────────
+  document.addEventListener('keydown', e => {
+    if (e.target === editor) return;
+    if (e.key === 'f' || e.key === 'F') fitToScreen();
+    if (e.key === '1') resetView();
+    if (e.key === '+' || e.key === '=') zoom(0.1);
+    if (e.key === '-') zoom(-0.1);
+    if (e.key === 'e' || e.key === 'E') toggleEditor();
+    if (e.key === 'Escape') clearAllHighlights();
+  });
+</script>
+</body>
+</html>
